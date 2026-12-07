@@ -1,2 +1,6 @@
 /target
 /.tmp
+
+# WinUI build output (sources are not tracked yet)
+winui/**/bin/
+winui/**/obj/

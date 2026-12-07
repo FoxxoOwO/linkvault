@@ -228,7 +228,7 @@ fn log_panel(app: &mut LinkVaultApp, ui: &mut egui::Ui) {
 // ---------------------------------------------------------------- dialogs --
 
 fn confirm_move_dialog(app: &mut LinkVaultApp, ctx: &egui::Context) {
-    let Some(job) = app.confirm_move.clone() else {
+    let Some(mut job) = app.confirm_move.clone() else {
         return;
     };
 
@@ -314,8 +314,9 @@ fn confirm_move_dialog(app: &mut LinkVaultApp, ctx: &egui::Context) {
         }
 
         ui.add_space(6.0);
+        // Bound to the job, not to the config: the move reads it from there.
         ui.checkbox(
-            &mut app.config.keep_backup,
+            &mut job.keep_backup,
             egui::RichText::new("Ponechat .bak zálohu i po úspěšném přesunu").size(12.0),
         );
         ui.add_space(2.0);
@@ -341,6 +342,10 @@ fn confirm_move_dialog(app: &mut LinkVaultApp, ctx: &egui::Context) {
 
     if start {
         app.confirm_move = None;
+        if app.config.keep_backup != job.keep_backup {
+            app.config.keep_backup = job.keep_backup;
+            app.save_config();
+        }
         app.start_move(ctx, job);
     } else if cancel || response.should_close() {
         app.confirm_move = None;
@@ -360,7 +365,7 @@ fn confirm_restore_dialog(app: &mut LinkVaultApp, ctx: &egui::Context) {
     let free = winapi::available_space(
         &util::volume_root(&source).unwrap_or_else(|| Path::new("C:\\").to_path_buf()),
     );
-    let needed = job.entry.bytes + crate::relocator::FREE_SPACE_MARGIN;
+    let needed = job.bytes + crate::relocator::FREE_SPACE_MARGIN;
     let enough_space = free >= needed;
     let can_start = !app.busy() && enough_space;
 
@@ -381,7 +386,7 @@ fn confirm_restore_dialog(app: &mut LinkVaultApp, ctx: &egui::Context) {
         w::kv(ui, "Název:", &job.entry.name);
         w::kv(ui, "Data na:", &target.display().to_string());
         w::kv(ui, "Obnovit do:", &source.display().to_string());
-        w::kv(ui, "Velikost:", &util::human_size(job.entry.bytes));
+        w::kv(ui, "Velikost:", &util::human_size(job.bytes));
         w::kv(
             ui,
             "Volné místo na C:",
@@ -439,6 +444,7 @@ fn confirm_restore_dialog(app: &mut LinkVaultApp, ctx: &egui::Context) {
             ConfirmRestore {
                 entry: job.entry,
                 delete_target,
+                bytes: job.bytes,
             },
         );
     } else if cancel || response.should_close() {

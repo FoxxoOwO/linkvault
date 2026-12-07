@@ -151,17 +151,41 @@ pub fn copy_tree(
     Ok(outcome)
 }
 
-/// Compare two trees by byte count and file count (used to verify a copy).
+/// Sorted (lowercase relative path, size) index of every file in a tree.
+fn tree_index(path: &Path) -> Vec<(String, u64)> {
+    let root = winapi::extended(path);
+    let mut items: Vec<(String, u64)> = WalkDir::new(&root)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_file())
+        .map(|e| {
+            let rel = e.path().strip_prefix(&root).unwrap_or_else(|_| e.path());
+            (
+                rel.to_string_lossy().to_lowercase(),
+                e.metadata().map(|m| m.len()).unwrap_or(0),
+            )
+        })
+        .collect();
+    items.sort();
+    items
+}
+
+/// Compare two trees file by file: same relative paths, same sizes.
 pub fn verify_same(a: &Path, b: &Path) -> Result<(), String> {
-    let sa = dir_size(a);
-    let sb = dir_size(b);
-    if sa.bytes != sb.bytes || sa.files != sb.files {
+    let ia = tree_index(a);
+    let ib = tree_index(b);
+    if ia.len() != ib.len() {
         return Err(format!(
-            "ověření selhalo: zdroj {} / {}, kopie {} / {}",
-            crate::util::human_size(sa.bytes),
-            sa.files,
-            crate::util::human_size(sb.bytes),
-            sb.files
+            "ověření selhalo: zdroj {} souborů, kopie {} souborů",
+            ia.len(),
+            ib.len()
+        ));
+    }
+    if let Some((left, right)) = ia.iter().zip(ib.iter()).find(|(left, right)| left != right) {
+        return Err(format!(
+            "ověření selhalo: {} ({} B) vs {} ({} B)",
+            left.0, left.1, right.0, right.1
         ));
     }
     Ok(())
@@ -305,7 +329,7 @@ pub fn remove_tree_quiet(path: &Path) {
 
 /// Writes a temporary marker file inside `dir` to prove that a link works.
 pub fn link_probe(dir: &Path) -> io::Result<()> {
-    let probe = dir.join(".pathmover_probe");
+    let probe = dir.join(".linkvault_probe");
     std::fs::write(&probe, b"pathmover")?;
     let ok = probe.is_file();
     let _ = std::fs::remove_file(&probe);
@@ -352,6 +376,25 @@ mod tests {
         std::fs::create_dir_all(base.join("x")).unwrap();
         std::fs::write(base.join("x/file"), vec![b'z'; 42]).unwrap();
         assert_eq!(dir_size(&base).bytes, 42);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Two trees with identical byte count and file count but different names
+    /// must fail verification - a size-only check would let them through.
+    #[test]
+    fn verification_compares_names_not_just_sizes() {
+        let base = std::env::temp_dir().join("pathmover-test-verify");
+        let _ = std::fs::remove_dir_all(&base);
+        let a = base.join("a");
+        let b = base.join("b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("first.txt"), vec![b'x'; 10]).unwrap();
+        std::fs::write(b.join("second.txt"), vec![b'x'; 10]).unwrap();
+        assert!(verify_same(&a, &b).is_err());
+        std::fs::write(b.join("first.txt"), vec![b'x'; 10]).unwrap();
+        std::fs::remove_file(b.join("second.txt")).unwrap();
+        verify_same(&a, &b).unwrap();
         let _ = std::fs::remove_dir_all(&base);
     }
 }

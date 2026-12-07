@@ -6,43 +6,47 @@ use super::theme::*;
 use crate::app::{LogKind, Progress};
 use crate::util;
 
-/// A rounded, bordered container used for every "panel" in the UI.
-///
-/// The card always spans the full width offered by its parent, so stacked
-/// panels line up on both edges instead of hugging their content.
-pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::Frame::new()
-        .fill(SURFACE_2)
-        .stroke(egui::Stroke::new(1.0, OUTLINE))
-        .corner_radius(egui::CornerRadius::same(12))
-        .inner_margin(egui::Margin::same(16))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            add(ui)
-        })
-        .inner
-}
-
-/// Card that highlights when the pointer is over it (used for clickable rows).
-pub fn card_hover<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+/// Shared body of `card`, `card_hover` and `list_row`: full-width frame with
+/// an optional hover outline.
+fn framed<R>(
+    ui: &mut egui::Ui,
+    radius: u8,
+    margin: (i8, i8),
+    fill: egui::Color32,
+    hover_outline: bool,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
     let frame = egui::Frame::new()
-        .fill(SURFACE_2)
+        .fill(fill)
         .stroke(egui::Stroke::new(1.0, OUTLINE))
-        .corner_radius(egui::CornerRadius::same(10))
-        .inner_margin(egui::Margin::same(12))
+        .corner_radius(egui::CornerRadius::same(radius))
+        .inner_margin(egui::Margin::symmetric(margin.0, margin.1))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             add(ui)
         });
-    if ui.rect_contains_pointer(frame.response.rect) {
+    if hover_outline && ui.rect_contains_pointer(frame.response.rect) {
         ui.painter().rect_stroke(
             frame.response.rect,
-            egui::CornerRadius::same(10),
+            egui::CornerRadius::same(radius),
             egui::Stroke::new(1.0, CARD_HOVER),
             egui::StrokeKind::Inside,
         );
     }
     frame.inner
+}
+
+/// A rounded, bordered container used for every "panel" in the UI.
+///
+/// The card always spans the full width offered by its parent, so stacked
+/// panels line up on both edges instead of hugging their content.
+pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    framed(ui, 12, (16, 16), SURFACE_2, false, add)
+}
+
+/// Card that highlights when the pointer is over it (used for clickable rows).
+pub fn card_hover<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    framed(ui, 10, (12, 12), SURFACE_2, true, add)
 }
 
 /// Full-width list row with optional zebra background and hover highlight.
@@ -51,27 +55,12 @@ pub fn list_row<R>(
     striped: bool,
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
-    let frame = egui::Frame::new()
-        .fill(if striped {
-            SURFACE_2.gamma_multiply(0.6)
-        } else {
-            egui::Color32::TRANSPARENT
-        })
-        .corner_radius(egui::CornerRadius::same(10))
-        .inner_margin(egui::Margin::symmetric(12, 9))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            add(ui)
-        });
-    if ui.rect_contains_pointer(frame.response.rect) {
-        ui.painter().rect_stroke(
-            frame.response.rect,
-            egui::CornerRadius::same(10),
-            egui::Stroke::new(1.0, CARD_HOVER),
-            egui::StrokeKind::Inside,
-        );
-    }
-    frame.inner
+    let fill = if striped {
+        SURFACE_2.gamma_multiply(0.6)
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    framed(ui, 10, (12, 9), fill, true, add)
 }
 
 pub fn section_title(ui: &mut egui::Ui, title: &str, subtitle: Option<&str>) {

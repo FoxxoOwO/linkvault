@@ -161,6 +161,8 @@ pub struct ConfirmMove {
 pub struct ConfirmRestore {
     pub entry: MovedEntry,
     pub delete_target: bool,
+    /// Current size of the data on the target drive (not the size at move time).
+    pub bytes: u64,
 }
 
 pub struct LinkVaultApp {
@@ -234,7 +236,8 @@ impl LinkVaultApp {
         };
 
         if let Some(warning) = warning {
-            app.log_push(LogKind::Warn, warning);
+            app.log_push(LogKind::Warn, warning.clone());
+            app.toast(LogKind::Warn, warning);
         }
         app.refresh_disks();
         app.log_push(

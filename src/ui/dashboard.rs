@@ -297,10 +297,13 @@ fn target_settings(app: &mut LinkVaultApp, ui: &mut egui::Ui) {
                     app.log_push(crate::app::LogKind::Error, err.to_string());
                 }
             }
-            ui.checkbox(
+            let toggled = ui.checkbox(
                 &mut app.config.keep_backup,
                 egui::RichText::new("Ponechat .bak zálohu po přesunu").size(13.0),
             );
+            if toggled.changed() {
+                app.save_config();
+            }
         });
     });
 }

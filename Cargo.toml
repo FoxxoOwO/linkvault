@@ -1,6 +1,6 @@
 [package]
 name = "linkvault"
-version = "0.1.0"
+version = "0.2.1"
 edition = "2021"
 description = "LinkVault - move heavy AppData folders to another drive with NTFS junctions"
 authors = ["LinkVault"]

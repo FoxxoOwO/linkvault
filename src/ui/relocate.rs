@@ -12,7 +12,16 @@ use crate::scanner::{FolderEntry, FolderState, Scope};
 use crate::util;
 use crate::winapi;
 
-const MAX_ROWS: usize = 400;
+/// Restore job with the size the data actually has now, not the size recorded
+/// when it was moved.
+fn restore_job(entry: MovedEntry) -> ConfirmRestore {
+    let bytes = crate::fsutil::dir_size(&entry.target_path()).bytes;
+    ConfirmRestore {
+        bytes: bytes.max(entry.bytes),
+        entry,
+        delete_target: false,
+    }
+}
 
 enum RowAction {
     Move(Box<FolderEntry>),
@@ -30,7 +39,6 @@ pub fn ui(app: &mut LinkVaultApp, ui: &mut egui::Ui) {
     }
 
     let rows = app.visible_folders();
-    let shown = rows.len().min(MAX_ROWS);
 
     if rows.is_empty() {
         if app.scanned_once {
@@ -63,13 +71,6 @@ pub fn ui(app: &mut LinkVaultApp, ui: &mut egui::Ui) {
             &format!("přesunuto: {}", app.config.entries.len()),
             GOOD,
         );
-        if shown < rows.len() {
-            widgets::chip(
-                ui,
-                &format!("zobrazeno {shown} z {}", rows.len()),
-                MUTED,
-            );
-        }
     });
     ui.add_space(8.0);
 
@@ -82,7 +83,7 @@ pub fn ui(app: &mut LinkVaultApp, ui: &mut egui::Ui) {
         .id_salt("folders_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            for (row_index, index) in rows.iter().take(MAX_ROWS).enumerate() {
+            for (row_index, index) in rows.iter().enumerate() {
                 let folder = app.folders[*index].clone();
                 widgets::list_row(ui, row_index % 2 == 1, |ui| {
                     folder_row(ui, app, &folder, &mut pending);
@@ -407,10 +408,7 @@ fn apply_action(
             });
         }
         RowAction::Restore(entry) => {
-            app.confirm_restore = Some(ConfirmRestore {
-                entry: *entry,
-                delete_target: false,
-            });
+            app.confirm_restore = Some(restore_job(*entry));
         }
         RowAction::Open(path) => {
             if let Err(err) = winapi::open_in_explorer(&path) {
@@ -496,10 +494,7 @@ fn history_section(app: &mut LinkVaultApp, ui: &mut egui::Ui) {
         });
 
     if let Some(RowAction::Restore(entry)) = pending {
-        app.confirm_restore = Some(ConfirmRestore {
-            entry: *entry,
-            delete_target: false,
-        });
+        app.confirm_restore = Some(restore_job(*entry));
     } else if let Some(RowAction::Open(path)) = pending {
         if let Err(err) = winapi::open_in_explorer(&path) {
             app.log_push(crate::app::LogKind::Error, err.to_string());

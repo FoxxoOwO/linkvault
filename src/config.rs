@@ -129,10 +129,20 @@ impl Config {
                     cfg.version = CONFIG_VERSION;
                     (cfg, None)
                 }
-                Err(err) => (
-                    Config::default(),
-                    Some(format!("config.toml nelze přečíst ({err}), používám výchozí nastavení")),
-                ),
+                Err(err) => {
+                    // Keep the broken file: it is the only record of what was moved.
+                    let aside = path.with_extension(format!("corrupt-{}.toml", crate::util::unix_now()));
+                    let note = match std::fs::rename(&path, &aside) {
+                        Ok(()) => format!("uloženo jako {}", aside.display()),
+                        Err(_) => "soubor se nepodařilo odložit".to_string(),
+                    };
+                    (
+                        Config::default(),
+                        Some(format!(
+                            "config.toml je poškozený ({err}) - {note}. Přesunuté složky je nutné dohledat ručně."
+                        )),
+                    )
+                }
             },
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => (Config::default(), None),
             Err(err) => (
@@ -142,6 +152,8 @@ impl Config {
         }
     }
 
+    /// Write via a temp file + rename so a crash mid-write cannot truncate the
+    /// file that remembers every moved folder.
     pub fn save(&self) -> Result<(), String> {
         let path = Self::path();
         if let Some(dir) = path.parent() {
@@ -149,7 +161,12 @@ impl Config {
                 .map_err(|e| format!("nelze vytvořit {}: {e}", dir.display()))?;
         }
         let text = toml::to_string_pretty(self).map_err(|e| format!("serializace selhala: {e}"))?;
-        std::fs::write(&path, text).map_err(|e| format!("zápis {} selhal: {e}", path.display()))
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, text).map_err(|e| format!("zápis {} selhal: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &path).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("zápis {} selhal: {e}", path.display())
+        })
     }
 
     pub fn add_entry(&mut self, entry: MovedEntry) {

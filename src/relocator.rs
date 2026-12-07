@@ -112,6 +112,19 @@ fn backup_path(source: &Path) -> PathBuf {
     candidate
 }
 
+/// Put the original back after a failed move. Returns a description of the
+/// failure when the rename back did not work, so the caller never claims a
+/// rollback that did not happen.
+fn restore_backup(backup: &Path, source: &Path) -> Option<String> {
+    match std::fs::rename(winapi::extended(backup), winapi::extended(source)) {
+        Ok(()) => None,
+        Err(err) => Some(format!(
+            "originál se nepodařilo vrátit, zůstal jako {}: {err}",
+            backup.display()
+        )),
+    }
+}
+
 /// Perform a full move. Returns the config record on success.
 pub fn move_folder(
     source: &Path,
@@ -248,7 +261,7 @@ pub fn move_folder(
         fsutil::remove_tree_quiet(&target);
         return Err(format!("{err} - cíl byl uklizen, originál zůstal nedotčen"));
     }
-    emit_log(emit, Level::Good, "kopie ověřena (velikost i počet souborů)");
+    emit_log(emit, Level::Good, "kopie ověřena (název i velikost každého souboru)");
     check_cancel(cancel)?;
 
     // ---- rename original to .bak ----------------------------------------
@@ -263,9 +276,12 @@ pub fn move_folder(
     emit(Event::Phase(Phase::Link));
     if let Err(err) = winapi::create_junction(source, &target) {
         // Restore the original: nothing was lost yet.
-        let _ = std::fs::rename(winapi::extended(&backup), winapi::extended(source));
+        let failed = restore_backup(&backup, source);
         fsutil::remove_tree_quiet(&target);
-        return Err(format!("vytvoření junction selhalo: {err}"));
+        return Err(match failed {
+            None => format!("vytvoření junction selhalo: {err} - originál zůstal nedotčen"),
+            Some(failed) => format!("vytvoření junction selhalo: {err} - {failed}"),
+        });
     }
 
     // ---- verify junction -------------------------------------------------
@@ -292,9 +308,12 @@ pub fn move_folder(
         // Roll the whole thing back.
         let _ = winapi::remove_junction(source);
         let _ = std::fs::remove_dir(winapi::extended(source));
-        let _ = std::fs::rename(winapi::extended(&backup), winapi::extended(source));
+        let failed = restore_backup(&backup, source);
         fsutil::remove_tree_quiet(&target);
-        return Err(format!("{err} - vše vráceno zpět, originál obnoven"));
+        return Err(match failed {
+            None => format!("{err} - vše vráceno zpět, originál obnoven"),
+            Some(failed) => format!("{err} - {failed}"),
+        });
     }
     emit_log(emit, Level::Good, "junction aktivní a funkční");
 
@@ -314,7 +333,13 @@ pub fn move_folder(
                 util::human_size(done)
             )));
         });
-        if !outcome.errors.is_empty() {
+        if outcome.cancelled {
+            warnings.push(format!(
+                "mazání zálohy zrušeno - zbytek {} smažte ručně",
+                backup.display()
+            ));
+            Some(backup.clone())
+        } else if !outcome.errors.is_empty() {
             warnings.push(format!(
                 "zálohu {} nelze celou smazat ({} chyb) - smažte ji ručně",
                 backup.display(),

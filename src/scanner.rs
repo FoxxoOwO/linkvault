@@ -358,7 +358,9 @@ pub fn scan(
             let size = match &state {
                 FolderState::Local => {
                     let TreeSize { bytes, files, .. } = fsutil::dir_size(path);
-                    *current.lock().unwrap() = name.clone();
+                    if let Ok(mut current) = current.lock() {
+                        *current = name.clone();
+                    }
                     Some((bytes, files))
                 }
                 FolderState::Junction { .. } => record.as_ref().map(|r| (r.bytes, 0)),

@@ -1,228 +1,231 @@
 # LinkVault
 
-**LinkVault** (dříve *LinkVault* / *AppRelocator*) je nativní desktopová aplikace pro Windows 10/11, která uvolňuje
-místo na systémovém disku `C:` dvěma způsoby:
+**LinkVault** (formerly *AppRelocator*) is a native desktop application for Windows 10/11 that frees up
+space on the system drive `C:` in two ways:
 
-1. **Přesouvá těžké složky z `AppData`** na jiný disk (D:, E:, …) a na jejich původním místě zanechá
-   **NTFS directory junction**, takže aplikace nic nepozná a funguje dál.
-2. **Čistí mezipaměť Electron aplikací** (`Code Cache`, `GPUCache`, `DawnCache`, `Cache`, `logs`, …).
+1. **It moves heavy folders out of `AppData`** to another drive (D:, E:, …) and leaves an
+   **NTFS directory junction** in their original location, so applications never notice and keep working.
+2. **It cleans Electron application caches** (`Code Cache`, `GPUCache`, `DawnCache`, `Cache`, `logs`, …).
 
-Napsáno v Rustu (edition 2021) s GUI knihovnou `egui`/`eframe` — žádný Electron, žádná webová vrstva,
-jen jedno malé nativní okno s tmavým tématem pro power-usery.
+Written in Rust (edition 2021) with the `egui`/`eframe` GUI library — no Electron, no web layer,
+just one small native window with a dark theme for power users.
 
 ```
     C:\Users\...,\AppData\Local\Slack   ──junction──▶   D:\AppDataMoved\Local\Slack
-                    (původní cesta)                          (skutečná data)
+                    (original path)                          (actual data)
 ```
 
 ---
 
-## Obsah
+## Table of contents
 
-- [Funkce](#funkce)
-- [Bezpečnost přesunu](#bezpečnost-přesunu)
-- [Požadavky](#požadavky)
-- [Sestavení a spuštění](#sestavení-a-spuštění)
-- [Struktura projektu](#struktura-projektu)
-- [Konfigurace](#konfigurace)
-- [Jak to funguje technicky](#jak-to-funguje-technicky)
-- [Omezení a rizika](#omezení-a-rizika)
-- [Řešení potíží](#řešení-potíží)
-- [Stav projektu](#stav-projektu)
-- [Licence](#licence)
+- [Features](#features)
+- [Move safety](#move-safety)
+- [Requirements](#requirements)
+- [Building and running](#building-and-running)
+- [Project structure](#project-structure)
+- [Configuration](#configuration)
+- [How it works technically](#how-it-works-technically)
+- [Limitations and risks](#limitations-and-risks)
+- [Troubleshooting](#troubleshooting)
+- [Project status](#project-status)
+- [License](#license)
 
 ---
 
-## Funkce
+## Features
 
-Aplikace má tři záložky.
+The application has three tabs.
 
-### 1. Přehled disku (Dashboard)
+### 1. Disk dashboard
 
-- Volné a celkové místo na `C:` a na všech ostatních pevných discích, včetně pruhu obsazenosti
-  (aktualizace každých 10 s přes `sysinfo`).
-- Souhrnné dlaždice: volné místo na C:, kolik dat už bylo přesunuto, kolik místa zabírá nalezená cache.
-- Varovný banner, pokud aplikace neběží jako správce, s tlačítkem **Restartovat jako správce**
-  (elevace přes `ShellExecuteW` + `runas`).
-- Nastavení cílového adresáře (`D:\AppDataMoved`), včetně tlačítka *Doporučit největší disk*.
-- Rychlé akce: globální sken `AppData\Local` + `AppData\Roaming`, hledání cache.
+- Free and total space on `C:` and on all other fixed drives, including usage bars
+  (refreshed every 10 s via `sysinfo`).
+- Summary tiles: free space on C:, how much data has already been moved, how much space the
+  detected cache takes up.
+- Warning banner when the application is not running as administrator, with a **Restart as administrator**
+  button (elevation via `ShellExecuteW` + `runas`).
+- Target directory setting (`D:\AppDataMoved`), including a *Recommend the largest disk* button.
+- Quick actions: global scan of `AppData\Local` + `AppData\Roaming`, cache search.
 
-### 2. AppData & Symlinky (Relocation Engine)
+### 2. AppData & Symlinks (Relocation Engine)
 
-- Prohledá `%LOCALAPPDATA%`, `%APPDATA%` a **kořen profilu** `%USERPROFILE%`, změří velikost
-  každé složky prvního řádu (paralelně přes `rayon` + `walkdir`) a seřadí je
-  **od největší po nejmenší**.
-- Filtry: hledání podle názvu, minimální velikost (logaritmický slider v MB),
-  scope Local / Roaming / Profil, „jen přesunuté“, řazení podle velikosti / názvu / stavu.
-- Tři scopes: `Local`, `Roaming` a `Profile` (složky přímo v kořeni profilu jako
-  `.gradle`, `.cargo`, `.vscode`, `.android`). Přesouvají se do `<cíl>/Local`,
-  `<cíl>/Roaming` a `<cíl>/Profile`.
-- **Bloklist profilu:** složky, jejichž přesun rozbíjí profil, Known Folder redirection nebo
-  cloudový sync, přesunout nelze — zobrazí se jako `Vyloučeno` s důvodem: `AppData`, `Desktop`,
+- Scans `%LOCALAPPDATA%`, `%APPDATA%` and the **profile root** `%USERPROFILE%`, measures the size
+  of each first-level folder (in parallel via `rayon` + `walkdir`) and sorts them
+  **from largest to smallest**.
+- Filters: search by name, minimum size (logarithmic slider in MB),
+  scope Local / Roaming / Profile, "moved only", sorting by size / name / state.
+- Three scopes: `Local`, `Roaming` and `Profile` (folders directly in the profile root such as
+  `.gradle`, `.cargo`, `.vscode`, `.android`). They are moved to `<target>/Local`,
+  `<target>/Roaming` and `<target>/Profile`.
+- **Profile blocklist:** folders whose relocation breaks the profile, Known Folder redirection or
+  cloud sync cannot be moved — they appear as `Excluded` with a reason: `AppData`, `Desktop`,
   `Documents`, `Downloads`, `Pictures`, `Music`, `Videos`, `Contacts`, `Links`, `Favorites`,
-  `Saved Games`, `Searches`, kompatibilitní junctiony (`Application Data`, `Local Settings`,
-  `Cookies`, …), `NTUSER.DAT*`, `OneDrive*`, `.ssh` a `.gnupg`.
-  Kořen profilu samotný přesunout nelze nikdy.
-- **Indikátor stavu** u každé složky:
-  - `Na disku C:` – data jsou fyzicky na systémovém disku,
-  - `Přesunuto (D:)` – junction je aktivní a míří na očekávaný cíl,
-  - `Odkaz nefunkční` / `Poškozeno` – reparse point existuje, ale cíl chybí nebo je jiný,
-  - `Složka nenalezena` – záznam v konfiguraci bez dat na disku.
-  - `Vyloučeno` – složka profilu na bloklistu (přesun není povolen).
-- **Přesun** jedním tlačítkem s potvrzovacím dialogem, který ukáže zdroj, cíl, velikost i volné místo.
-- **Rollback** – tlačítko *Vrátit na C:…* zkopíruje data zpět, odstraní junction a obnoví původní složku.
-  Volitelně lze smazat i data na cílovém disku.
-- **Historie přesunů** – seznam všech záznamů z `config.toml` s ověřením, zda odkaz stále existuje.
+  `Saved Games`, `Searches`, compatibility junctions (`Application Data`, `Local Settings`,
+  `Cookies`, …), `NTUSER.DAT*`, `OneDrive*`, `.ssh` and `.gnupg`.
+  The profile root itself can never be moved.
+- **State indicator** for each folder:
+  - `On drive C:` – the data physically lives on the system drive,
+  - `Moved (D:)` – the junction is active and points to the expected target,
+  - `Link broken` / `Corrupted` – a reparse point exists, but the target is missing or different,
+  - `Folder not found` – a configuration entry without data on disk.
+  - `Excluded` – a profile folder on the blocklist (moving is not allowed).
+- **Move** with a single button and a confirmation dialog showing source, target, size and free space.
+- **Rollback** – the *Restore to C:…* button copies the data back, removes the junction and restores the
+  original folder. Optionally the data on the target drive can be deleted as well.
+- **Move history** – a list of all entries from `config.toml` with verification of whether the link
+  still exists.
 
-### 3. Čistič cache (Cache Cleaner)
+### 3. Cache Cleaner
 
-- Najde typické cache složky Electron/Chromium aplikací do hloubky 4 úrovní:
+- Finds typical Electron/Chromium application cache folders up to 4 levels deep:
   `Cache`, `Code Cache`, `GPUCache`, `DawnCache`, `DawnGraphiteCache`, `DawnWebGPUCache`,
   `GrShaderCache`, `ShaderCache`, `CachedData`, `CacheStorage`, `Crashpad`, `blob_storage`
-  a volitelně `logs`.
-- Zobrazí celkovou velikost odpadu, počet souborů a seznam podle aplikací.
-- **Vyčistit cache** smaže obsah těchto složek (složky samotné zůstávají).
-  Soubory zamčené běžící aplikací se přeskočí a zobrazí se v přehledu chyb — aplikace nikdy nespadne
-  kvůli `Access denied` (ekvivalent `try/catch` v PowerShellu).
-- Junction odkazy se z čištění vynechávají, aby se omylem nemazala data na jiném disku.
-- Po dokončení zobrazí report (uvolněno / souborů / složek / chyb) a automaticky cache přeskenuje.
+  and optionally `logs`.
+- Shows the total junk size, file count and a per-application list.
+- **Clean cache** deletes the contents of these folders (the folders themselves stay).
+  Files locked by a running application are skipped and listed in the error summary — the application
+  never crashes on `Access denied` (the equivalent of `try/catch` in PowerShell).
+- Junction links are skipped during cleaning so data on another drive is never deleted by accident.
+- When done it shows a report (freed / files / folders / errors) and automatically rescans the cache.
 
 ---
 
-## Bezpečnost přesunu
+## Move safety
 
-Přesun není `move` — je to transakce s ověřením v každém kroku a rollbackem při jakékoli chybě.
+A move is not a `move` — it is a transaction with verification at every step and a rollback on any error.
 
 1. **Preflight**
-   - zdroj musí ležet pod `AppData` (jinak odmítnuto),
-   - zdroj a cíl musí být na **různých svazcích** (jinak by přesun nic neuvolnil),
-   - cílový adresář nesmí existovat,
-   - na cílovém disku musí být dost místa: velikost složky + rezerva **256 MiB**.
-2. **Kopírování** – rekurzivní kopie s progresem (aktualizace po 64 MiB nebo 120 ms).
-   Vnořené reparse pointy se přeskakují (žádné zacyklení). Chyba „disk plný“ (WinError 39/112)
-   celou operaci okamžitě ukončí a cíl se uklidí.
-3. **Ověření kopie** – porovnání počtu souborů a celkové velikosti zdroje a cíle.
-4. **Přejmenování** původní složky na `<název>.bak` (s časovým suffixem, pokud už existuje).
-5. **Vytvoření junction** přes `DeviceIoControl(FSCTL_SET_REPARSE_POINT)` s tagem
-   `IO_REPARSE_TAG_MOUNT_POINT`; pokud selže, použije se fallback `cmd /C mklink /J`.
-6. **Ověření odkazu** – přečtení cíle přes `FSCTL_GET_REPARSE_POINT`, porovnání cest
-   a zápis/čtení testovacího souboru `.linkvault_probe` skrz odkaz.
-7. **Úklid** – smazání `.bak` (nebo jeho ponechání, pokud je zapnuté *Ponechat .bak zálohu*).
-8. **Zápis do `config.toml`** – aplikace si pamatuje, co kam přesunula.
+   - the source must be located under `AppData` (otherwise rejected),
+   - the source and target must be on **different volumes** (otherwise the move would free nothing),
+   - the target directory must not exist,
+   - there must be enough space on the target drive: folder size + **256 MiB** reserve.
+2. **Copy** – recursive copy with progress (updated every 64 MiB or 120 ms).
+   Nested reparse points are skipped (no infinite loops). A "disk full" error (WinError 39/112)
+   aborts the whole operation immediately and the target is cleaned up.
+3. **Copy verification** – file-by-file comparison: same relative paths, same sizes (not just totals).
+4. **Rename** of the original folder to `<name>.bak` (with a timestamp suffix if it already exists).
+5. **Junction creation** via `DeviceIoControl(FSCTL_SET_REPARSE_POINT)` with the
+   `IO_REPARSE_TAG_MOUNT_POINT` tag; if that fails, a `cmd /C mklink /J` fallback is used.
+6. **Link verification** – reading the target via `FSCTL_GET_REPARSE_POINT`, comparing the paths
+   and writing/reading a `.linkvault_probe` test file through the link.
+7. **Cleanup** – deleting the `.bak` (or keeping it when *Keep .bak backup* is enabled).
+8. **Writing to `config.toml`** – the application remembers what it moved where.
 
-Kdykoli mezi kroky 4–7 dojde k chybě, běží **rollback**: smazání neúplné kopie na cíli, návrat
-`.bak` na původní jméno, odstranění případného junction. Uživatel dostane chybovou zprávu a systém
-zůstane v konzistentním stavu.
+If an error occurs at any point between steps 4–7, a **rollback** runs: the incomplete copy on the target
+is deleted, the `.bak` is restored to its original name and any junction is removed. The user gets an error
+message and the system stays in a consistent state.
 
-**Rollback (Vrátit na C:)** probíhá stejně obezřetně: kopie do dočasné složky
-`.linkvault-restore-<název>` vedle originálu → ověření → odstranění junction → přejmenování na originál.
-Když se cokoli pokazí, junction se znovu vytvoří a data zůstanou dostupná.
+**Rollback (Restore to C:)** is equally careful: a copy into a temporary folder
+`.linkvault-restore-<name>` next to the original → verification → removal of the junction → rename to the
+original name. If anything goes wrong, the junction is recreated and the data stays available.
 
 ---
 
-## Požadavky
+## Requirements
 
-| Co | Verze / poznámka |
+| Item | Version / note |
 |---|---|
-| OS | Windows 10 nebo Windows 11 (junction = funkce NTFS) |
+| OS | Windows 10 or Windows 11 (junction = NTFS feature) |
 | Rust | 1.75+ (edition 2021) |
-| Cílový disk | **NTFS** (FAT32/exFAT junction nepodporuje) |
-| Oprávnění | Administrátor pro vytváření junction a zápis do některých složek AppData |
-| Grafika | OpenGL (backend `glow`, součást `eframe`) |
+| Target drive | **NTFS** (FAT32/exFAT does not support junctions) |
+| Permissions | Administrator for creating junctions and writing to some AppData folders |
+| Graphics | OpenGL (`glow` backend, part of `eframe`) |
 
-### Toolchain (důležité pro Windows-GNU)
+### Toolchain
 
-Projekt je vyvíjen na hostitelském toolchainu `x86_64-pc-windows-gnu`. Crate `windows-sys` používá
-`raw-dylib`, takže linker potřebuje `dlltool` **a** assembler `as`:
+The repo pins `x86_64-pc-windows-msvc` in `rust-toolchain.toml`; Visual Studio C++ Build Tools
+(link.exe + Windows SDK) are enough. Nothing else to install.
 
-- **MSVC toolchain** (`stable-x86_64-pc-windows-msvc`) — stačí Visual Studio C++ Build Tools
-  (link.exe, Windows SDK). Doporučeno, pokud je máte.
-- **GNU toolchain** — kromě `rustup` je potřeba MinGW-w64 (WinLibs). Bez něj build skončí chybou
-  `error calling dlltool 'dlltool.exe': program not found` nebo
-  `dlltool could not create import library`.
+If you must build with the GNU host toolchain (`x86_64-pc-windows-gnu`), keep in mind that
+`windows-sys` uses `raw-dylib`, so the linker needs `dlltool` **and** the assembler `as` from
+MinGW-w64 (WinLibs). Without them the build fails with
+`error calling dlltool 'dlltool.exe': program not found` or
+`dlltool could not create import library` — LLVM-MinGW alone is not enough, it ships no `libgcc`
+(`lld: error: unable to find library -lgcc_eh`).
 
 ```powershell
-# MinGW-w64 (WinLibs) do PATH - dlltool/as pro raw-dylib crate windows-sys
+# MinGW-w64 (WinLibs) on PATH - dlltool/as for the raw-dylib crate windows-sys
 $env:PATH = "C:\tools\mingw64\bin;$env:PATH"
 cargo build
 ```
 
-Pro trvalé nastavení stačí přidat `C:\tools\mingw64\bin` do systémové `PATH`. Nástroje jsou potřeba
-jen při kompilaci, ne při běhu aplikace.
+For a permanent setup, just add `C:\tools\mingw64\bin` to the system `PATH`. The tools are needed
+only at compile time, not when the application runs.
 
 ---
 
-## Sestavení a spuštění
+## Building and running
 
 ```powershell
 git clone <repo> linkvault
 cd linkvault
 
-# vývojový build
+# development build
 cargo run
 
-# release build (optimalizováno, stripped)
+# release build (optimized, stripped)
 cargo build --release
 .\target\release\linkvault.exe
 ```
 
-Testy:
+Tests:
 
 ```powershell
 cargo test
 ```
 
-### Spuštění jako správce
+### Running as administrator
 
-Doporučená cesta je z terminálu spuštěného jako administrátor:
+The recommended path is from a terminal started as administrator:
 
 ```powershell
 Start-Process -Verb RunAs .\target\release\linkvault.exe
 ```
 
-Nebo z UI: pokud aplikace neběží elevovaně, zobrazí se banner s tlačítkem
-**Restartovat jako správce** (spustí novou instanci a stávající okno zavřete).
+Or from the UI: if the application is not running elevated, a banner with a
+**Restart as administrator** button is shown (it launches a new instance; close the existing window).
 
-Trvalou elevaci lze vynutit přidáním manifestu `linkvault.exe.manifest` s
-`requestedExecutionLevel level="requireAdministrator"` (viz [Stav projektu](#stav-projektu)).
+Permanent elevation can be enforced by adding a `linkvault.exe.manifest` with
+`requestedExecutionLevel level="requireAdministrator"` (see [Project status](#project-status)).
 
 ---
 
-## Struktura projektu
+## Project structure
 
-| Soubor | Řádků | Obsah |
+| File | Lines | Contents |
 |---|---:|---|
-| `src/main.rs` | 35 | vstupní bod, `eframe::run_native`, okno 1120×760, ikona, Windows-only guard |
-| `src/app.rs` | 865 | stav aplikace, záložky, fronty zpráv z vláken, `eframe::App` |
-| `src/util.rs` | 198 | formátování velikostí/času, normalizace cest, `paths_eq`, testy |
-| `src/winapi.rs` | 425 | junction (FSCTL get/set reparse point), `mklink /J` fallback, volné místo, elevace, Průzkumník |
-| `src/fsutil.rs` | 373 | rekurzivní kopie s progresem, ověření kopie, mazání stromu, probe soubor, testy |
-| `src/scanner.rs` | 333 | sken AppData (rayon), klasifikace stavu složky, `FolderEntry`, testy |
-| `src/relocator.rs` | 550 | přesun/rollback jako transakce s fázemi a eventy, testy |
-| `src/cleaner.rs` | 265 | hledání cache složek, bezpečné mazání, `CleanReport`, testy |
-| `src/config.rs` | 213 | `config.toml` (serde), seznam přesunů, detekce pevných disků, testy |
-| `src/ui/mod.rs` | 446 | kořenové UI: horní lišta, záložky, stavový řádek, log panel, potvrzovací dialogy |
-| `src/ui/theme.rs` | 193 | tmavá paleta, fonty Segoe UI/Consolas, procedurální ikona |
-| `src/ui/widgets.rs` | 187 | karty, chipy, stat dlaždice, progress bary, tlačítka |
-| `src/ui/dashboard.rs` | 338 | záložka Přehled disku |
-| `src/ui/relocate.rs` | 398 | záložka AppData & Symlinky, historie přesunů |
-| `src/ui/cleaner.rs` | 232 | záložka Čistič cache, report posledního čištění |
+| `src/main.rs` | 35 | entry point, `eframe::run_native`, 1120×760 window, icon, Windows-only guard |
+| `src/app.rs` | 865 | application state, tabs, message queues from threads, `eframe::App` |
+| `src/util.rs` | 198 | size/time formatting, path normalization, `paths_eq`, tests |
+| `src/winapi.rs` | 425 | junctions (FSCTL get/set reparse point), `mklink /J` fallback, free space, elevation, Explorer |
+| `src/fsutil.rs` | 373 | recursive copy with progress, copy verification, tree deletion, probe file, tests |
+| `src/scanner.rs` | 333 | AppData scan (rayon), folder state classification, `FolderEntry`, tests |
+| `src/relocator.rs` | 550 | move/rollback as a transaction with phases and events, tests |
+| `src/cleaner.rs` | 265 | cache folder discovery, safe deletion, `CleanReport`, tests |
+| `src/config.rs` | 213 | `config.toml` (serde), list of moves, fixed drive detection, tests |
+| `src/ui/mod.rs` | 446 | root UI: top bar, tabs, status line, log panel, confirmation dialogs |
+| `src/ui/theme.rs` | 193 | dark palette, Segoe UI/Consolas fonts, procedural icon |
+| `src/ui/widgets.rs` | 187 | cards, chips, stat tiles, progress bars, buttons |
+| `src/ui/dashboard.rs` | 338 | Disk dashboard tab |
+| `src/ui/relocate.rs` | 398 | AppData & Symlinks tab, move history |
+| `src/ui/cleaner.rs` | 232 | Cache Cleaner tab, last cleaning report |
 
-Architektura: UI běží v hlavním vlákně, každá dlouhá operace (sken, kopírování, mazání) v samostatném
-`std::thread` a komunikuje přes `mpsc` kanál zprávami (`app::Msg`). UI se překresluje na vyžádání
-(`Context::request_repaint`) a každá operace má `AtomicBool` pro zrušení.
+Architecture: the UI runs on the main thread, every long operation (scan, copy, delete) runs in its own
+`std::thread` and communicates through an `mpsc` channel with messages (`app::Msg`). The UI repaints on
+demand (`Context::request_repaint`) and every operation has an `AtomicBool` for cancellation.
 
 ---
 
-## Konfigurace
+## Configuration
 
-Ukládá se do `%APPDATA%\LinkVault\config.toml`:
+Stored in `%APPDATA%\LinkVault\config.toml`:
 
 ```toml
 version = 1
 target_root = "D:\\AppDataMoved"
-keep_backup = false      # ponechat .bak zálohu po přesunu
-clean_logs = false       # zahrnout logs/crash dumps do hledání cache
+keep_backup = false      # keep the .bak backup after a move
+clean_logs = true        # include logs/crash dumps in the cache search
 
 [[entries]]
 scope = "Local"          # Local | Roaming | Profile
@@ -233,84 +236,87 @@ bytes = 3221225472
 moved_at = 1717171717    # unix timestamp
 ```
 
-Soubor se vytvoří při prvním uložení (změna cíle, přesun, rollback). Při startu aplikace ověří,
-že každý záznam má platný junction, a rozbité záznamy zobrazí jako varování.
+The file is created on the first save (target change, move, rollback). On startup the application verifies
+that every entry has a valid junction and shows broken entries as a warning.
 
 ---
 
-## Jak to funguje technicky
+## How it works technically
 
-- **Junction bez admin promptu na každý soubor:** reparse point se zapisuje přímo přes
-  `CreateFileW` + `DeviceIoControl`. Cílová cesta musí být v „print name“ formě (`\??\D:\...`
-  interně, `D:\...` čitelně), proto se cesty před zápisem převádějí na extended formu `\\?\`.
-- **Skip reparse pointů při skenování:** `walkdir` s `follow_links(false)` + filtr na
-  `FILE_ATTRIBUTE_REPARSE_POINT` (0x400), aby se junction neprocházely dokola a velikosti se
-  nepočítaly dvakrát.
-- **Volné místo** přes `GetDiskFreeSpaceExW` (`available_space`), ne z `total - free`.
-- **Mazání** je „contents first“: nejdřív soubory, pak složky; u zamčených souborů se zkusí
-  zrušit atributy `READONLY/HIDDEN/SYSTEM` přes `SetFileAttributesW` a smazání se zopakuje.
-- **Vlákna a progres:** `copy_tree` hlásí každých 64 MiB nebo 120 ms, takže progress bar není
-  ani zaseknutý, ani nezahlcuje UI.
-
----
-
-## Omezení a rizika
-
-- **Zavřete aplikaci, kterou přesouváte.** Běžící proces drží soubory otevřené → kopie může být
-  neúplná nebo přejmenování na `.bak` selže.
-- **Junction nejde na FAT32/exFAT/SD kartu** ani na síťový disk. Cílem musí být lokální NTFS.
-- **OneDrive / Dropbox / Google Drive** složky: přesun může rozbít synchronizaci. Nedoporučeno.
-- **Nepřesouvejte** `AppData\Local\Packages`, `Microsoft`, `Temp` a složky, které používají
-  služby běžící pod SYSTEM — junction pod nimi může selhat kvůli oprávněním.
-- **Složky profilu** vyloučené bloklistem nejde přesunout vůbec (viz výše); ostatní složky
-  profilu přesunout lze, ale platí u nich dvojnásob „zavřete aplikaci“ — řada nástrojů
-  (`git`, `cargo`, `gradle`) si drží soubory otevřené a přesun za běhu selže.
-- **Rollback potřebuje volné místo na C:** (velikost složky + rezerva).
-- **Antivirus** může blokovat zápis reparse pointu; v takovém případě pomůže výjimka.
-- Aplikace záměrně **nemaže** data bez potvrzení a nikdy nemaže obsah, který leží mimo `AppData`.
-
-> ⚠️ Přesun složek v AppData je zásah do systému. Před prvním použitím si udělejte bod obnovení
-> (`Checkpoint-Computer -Description "Před LinkVault"`) nebo zálohu.
+- **Junctions without an admin prompt per file:** the reparse point is written directly via
+  `CreateFileW` + `DeviceIoControl`. The target path must be in "print name" form (`\??\D:\...`
+  internally, `D:\...` readably), which is why paths are converted to the extended form `\\?\` before
+  writing.
+- **Skipping reparse points while scanning:** `walkdir` with `follow_links(false)` + a filter on
+  `FILE_ATTRIBUTE_REPARSE_POINT` (0x400), so junctions are not traversed repeatedly and sizes are
+  not counted twice.
+- **Free space** via `GetDiskFreeSpaceExW` (`available_space`), not from `total - free`.
+- **Deletion** is "contents first": files first, then folders; for locked files the
+  `READONLY/HIDDEN/SYSTEM` attributes are cleared via `SetFileAttributesW` and the deletion is retried.
+- **Threads and progress:** `copy_tree` reports every 64 MiB or 120 ms, so the progress bar is
+  neither stuck nor flooding the UI.
 
 ---
 
-## Řešení potíží
+## Limitations and risks
 
-| Příznak | Příčina | Řešení |
+- **Close the application you are moving.** A running process holds files open → the copy may be
+  incomplete or the rename to `.bak` may fail.
+- **Junctions do not work on FAT32/exFAT/SD cards** or on network drives. The target must be local NTFS.
+- **OneDrive / Dropbox / Google Drive** folders: moving them may break synchronization. Not recommended.
+- **Do not move** `AppData\Local\Packages`, `Microsoft`, `Temp` and folders used by
+  services running as SYSTEM — junctions under them may fail due to permissions.
+- **Profile folders** excluded by the blocklist cannot be moved at all (see above); other profile
+  folders can be moved, but "close the application" applies doubly — many tools
+  (`git`, `cargo`, `gradle`) keep files open and a move while they run will fail.
+- **Rollback needs free space on C:** (folder size + reserve).
+- **Antivirus** software may block writing the reparse point; an exception usually helps.
+- The application deliberately **never deletes** data without confirmation and never deletes contents
+  located outside `AppData`.
+
+> ⚠️ Moving AppData folders is a system-level change. Before the first use, create a restore point
+> (`Checkpoint-Computer -Description "Before LinkVault"`) or a backup.
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause | Solution |
 |---|---|---|
-| `Přístup byl odepřen` při vytváření odkazu | aplikace neběží jako správce | spusťte jako administrátor nebo použijte banner v Dashboardu |
-| `Cílový adresář již existuje` | na cíli už jsou data ze staršího pokusu | smažte/ přejmenujte cíl, nebo použijte *Vrátit na C:* a zkuste znovu |
-| `na cílovém disku došlo místo` | málo místa (rezerva 256 MiB) | uvolněte místo, nebo zvolte jiný disk |
-| Složka po přesunu „zmizela“ | junction se nevytvořil, zůstala `.bak` | najděte `<název>.bak` v AppData a přejmenujte zpět |
-| `Složka je zamčená` při kopírování | aplikace běží | zavřete aplikaci (i tray ikonu) a zkuste znovu |
-| Cache se nevyčistila celá | soubory drží běžící prohlížeč/Electron | zavřete aplikaci, obnovte sken a čistěte znovu |
-| V seznamu je `Odkaz nefunkční` | cíl byl smazán nebo odpojen disk | připojte disk, nebo složku vraťte na C: |
-| UI zamrzlé | čeká na dokončení operace | použijte *Zrušit*, operace se ukončí po aktuálním souboru |
-| `error calling dlltool 'dlltool.exe': program not found` | Windows-GNU toolchain bez MinGW-w64 | přidejte `C:\tools\mingw64\bin` (WinLibs) do `PATH`, viz *Toolchain* |
-| `dlltool could not create import library` | chybí assembler `as` pro `raw-dylib` | totéž — dlltool volá `as`, samotný rustup ho nedodá |
-| `compile_error!("LinkVault is a Windows-only application…")` | build na Linuxu/macOS | projekt cílí na Windows 10/11 |
+| `Access denied` when creating a link | the application is not running as administrator | run it as administrator or use the banner in the Dashboard |
+| `Target directory already exists` | the target already holds data from an earlier attempt | delete/rename the target, or use *Restore to C:* and try again |
+| `target drive ran out of space` | not enough space (256 MiB reserve) | free up space or choose another drive |
+| Folder "disappeared" after a move | the junction was not created, the `.bak` remained | find `<name>.bak` in AppData and rename it back |
+| `Folder is locked` while copying | the application is running | close the application (including its tray icon) and try again |
+| The cache was not fully cleaned | files are held by a running browser/Electron app | close the application, rescan and clean again |
+| `Link broken` in the list | the target was deleted or the drive is disconnected | connect the drive or restore the folder to C: |
+| UI frozen | waiting for an operation to finish | use *Cancel*, the operation stops after the current file |
+| `error calling dlltool 'dlltool.exe': program not found` | GNU host toolchain without MinGW-w64 | build with the pinned MSVC toolchain, or add `C:\tools\mingw64\bin` (WinLibs) to `PATH` |
+| `dlltool could not create import library` | the `as` assembler for `raw-dylib` is missing | same as above — dlltool calls `as`, rustup does not ship it |
+| `compile_error!("LinkVault is a Windows-only application…")` | build on Linux/macOS | the project targets Windows 10/11 |
 
-Logy a chybové zprávy jsou v panelu **Log** ve spodní části okna (lze rozbalit).
-
----
-
-## Stav projektu
-
-Aplikace je **kompletní a zkompilovatelná**: `cargo build` prochází bez varování a `cargo test`
-hází 18/18 zelených testů (`util`, `winapi`, `fsutil`, `scanner`, `relocator`, `cleaner`, `config`),
-včetně roundtrip testu skutečného NTFS junction a testů kopírování/mazání stromu.
-
-- `src/main.rs` — `eframe::run_native` s `ViewportBuilder` (ikona, min. rozměr, tmavé téma)
-- `src/ui/mod.rs` — horní lišta se záložkami, stavový řádek s progresem, log panel,
-  potvrzovací modální dialogy (přesun i rollback) včetně kontroly volného místa
-- `src/ui/cleaner.rs` — záložka Čistič cache (výběr, mazání, report)
-
-Spuštění je ověřeno smoke testem (proces běží, GUI se otevře). Plánované doplňky: manifest pro
-vynucenou elevaci, virtualizovaný seznam složek (pro tisíce položek), export reportu do CSV.
+Logs and error messages are in the **Log** panel at the bottom of the window (expandable).
 
 ---
 
-## Licence
+## Project status
 
-MIT (nebo dle volby autora). Projekt vzniká jako nástroj pro vlastní potřebu — používejte na vlastní
-riziko a se zálohou.
+The application is **complete and compilable**: `cargo build` passes without warnings and `cargo test`
+reports 29/29 green tests (`util`, `winapi`, `fsutil`, `scanner`, `relocator`, `cleaner`, `config`,
+`ui::widgets`),
+including a roundtrip test of a real NTFS junction and copy/tree deletion tests.
+
+- `src/main.rs` — `eframe::run_native` with `ViewportBuilder` (icon, minimum size, dark theme)
+- `src/ui/mod.rs` — top bar with tabs, status line with progress, log panel,
+  confirmation modal dialogs (move and rollback) including a free-space check
+- `src/ui/cleaner.rs` — Cache Cleaner tab (selection, deletion, report)
+
+Startup has been verified by a smoke test (the process runs, the GUI opens). Planned additions: a manifest for
+forced elevation, a virtualized folder list (for thousands of items), CSV report export.
+
+---
+
+## License
+
+MIT (or as chosen by the author). The project was created as a tool for personal use — use it at your own
+risk and with a backup.
