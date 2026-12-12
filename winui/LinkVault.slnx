@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="LinkVault/LinkVault.csproj" />
+  <Project Path="LinkVault.Tests/LinkVault.Tests.csproj" />
+</Solution>

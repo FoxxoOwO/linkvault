@@ -3,6 +3,17 @@
 All notable changes to LinkVault. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-12
+
+First WinUI 3 build of LinkVault (the C# port in `winui/`), shipped as a self-contained unpackaged
+zip. Same move/rollback pipeline and the same `config.toml` schema as the Rust build, so an existing
+config is picked up as-is.
+
+### Added
+- WinUI 3 shell (NavigationView, Mica, system light/dark theme and accent colour) with Dashboard,
+  Relocate and Cache Cleaner pages.
+- `dotnet test winui/LinkVault.Tests`: 29/29 green.
+
 ## [0.2.1] - 2026-12-07
 
 Audit-driven safety release: nothing new, but the failure paths now tell the truth.
