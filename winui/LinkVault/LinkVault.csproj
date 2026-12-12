@@ -8,10 +8,11 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <UseWinUI>true</UseWinUI>
     <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.6.5" />
@@ -21,4 +22,19 @@
   <ItemGroup>
     <Manifest Include="$(ApplicationManifest)" />
   </ItemGroup>
+  <!-- dotnet publish drops the app's compiled XAML (.xbf) and .pri; without them the unpackaged
+       app exits instantly on startup. Add them back to the published output explicitly. -->
+  <Target Name="IncludeCompiledXamlInPublish" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(TargetDir)LinkVault.pri" CopyToPublishDirectory="PreserveNewest">
+        <RelativePath>LinkVault.pri</RelativePath>
+      </ResolvedFileToPublish>
+      <ResolvedFileToPublish Include="$(TargetDir)App.xbf" CopyToPublishDirectory="PreserveNewest">
+        <RelativePath>App.xbf</RelativePath>
+      </ResolvedFileToPublish>
+      <ResolvedFileToPublish Include="$(TargetDir)MainWindow.xbf" CopyToPublishDirectory="PreserveNewest">
+        <RelativePath>MainWindow.xbf</RelativePath>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
 </Project>

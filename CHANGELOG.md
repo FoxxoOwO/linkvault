@@ -3,6 +3,16 @@
 All notable changes to LinkVault. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-12
+
+Hotfix for 0.3.0, whose published zip exited instantly on startup. Do not use the 0.3.0 zip.
+
+### Fixed
+- The self-contained publish was missing the app's `LinkVault.pri` and compiled XAML files
+  (`App.xbf`, `MainWindow.xbf`), so the unpackaged app crashed before any window appeared.
+  The project now sets `WindowsAppSDKSelfContained` and adds those files to the publish output
+  explicitly (`IncludeCompiledXamlInPublish` target).
+
 ## [0.3.0] - 2026-12-12
 
 First WinUI 3 build of LinkVault (the C# port in `winui/`), shipped as a self-contained unpackaged
